@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: shadow-champion-android-build
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -55,11 +59,21 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
-      - name: Build debug APK
+      - name: Build debug APK (retry transient Maven rate limits)
         working-directory: extracted/shadow-champion/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          for attempt in 1 2 3 4; do
+            if ./gradlew assembleDebug --no-daemon --max-workers=1; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "Gradle build failed after 4 attempts"
+              exit 1
+            fi
+            echo "Build attempt $attempt failed; waiting 60 seconds before retry"
+            sleep 60
+          done
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
