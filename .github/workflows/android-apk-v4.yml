@@ -35,20 +35,21 @@ jobs:
           test -f extracted/shadow-champion/package.json
           test -f extracted/shadow-champion/capacitor.config.json
           test -f extracted/shadow-champion/www/index.html
-      - name: Add 2.0, 3.0 and 4.0 game layers
+      - name: Add 2.0 base and complete 4.0 game layer
         run: |
           cp upgrade/shadow-champion-2.0.js extracted/shadow-champion/www/shadow-champion-2.0.js
-          cp upgrade/shadow-champion-3.0.js extracted/shadow-champion/www/shadow-champion-3.0.js
           cp upgrade/shadow-champion-4.0.js extracted/shadow-champion/www/shadow-champion-4.0.js
           python3 - <<'PY'
           from pathlib import Path
           p = Path("extracted/shadow-champion/www/index.html")
           html = p.read_text(encoding="utf-8")
-          for tag in ['<script src="./shadow-champion-2.0.js"></script>', '<script src="./shadow-champion-3.0.js"></script>', '<script src="./shadow-champion-4.0.js"></script>']:
+          for tag in ['<script src="./shadow-champion-2.0.js"></script>', '<script src="./shadow-champion-4.0.js"></script>']:
               if tag not in html:
                   html = html.replace("</body>", tag + "\n</body>", 1) if "</body>" in html else html + "\n" + tag
           p.write_text(html, encoding="utf-8")
           PY
+      - name: Validate game JavaScript
+        run: node --check upgrade/shadow-champion-4.0.js
       - name: Install dependencies
         working-directory: extracted/shadow-champion
         run: |
@@ -69,7 +70,7 @@ jobs:
           p = Path("android/app/src/main/AndroidManifest.xml")
           manifest = p.read_text(encoding="utf-8")
           if "android:screenOrientation=" not in manifest:
-              manifest, n = re.subn(r"<activity\\b", '<activity android:screenOrientation="portrait"', manifest, count=1)
+              manifest, n = re.subn(r"<activity\b", '<activity android:screenOrientation="portrait"', manifest, count=1)
               if n != 1:
                   raise SystemExit("Could not locate Android activity to set portrait orientation")
               p.write_text(manifest, encoding="utf-8")
