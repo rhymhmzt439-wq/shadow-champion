@@ -1,1 +1,66 @@
 
+name: Build Shadow Champion APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract ZIP
+        run: |
+          unzip -q "shadow-champion-fixed(1).zip" -d extracted
+          test -f extracted/shadow-champion/package.json
+          test -f extracted/shadow-champion/capacitor.config.json
+          test -f extracted/shadow-champion/www/index.html
+
+      - name: Install dependencies
+        working-directory: extracted/shadow-champion
+        run: |
+          npm install
+          CAP_VERSION=$(node -p "require('./node_modules/@capacitor/core/package.json').version")
+          echo "Capacitor version: $CAP_VERSION"
+          npm install --save-exact "@capacitor/android@$CAP_VERSION" "@capacitor/cli@$CAP_VERSION"
+
+      - name: Prepare Android
+        working-directory: extracted/shadow-champion
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build APK
+        working-directory: extracted/shadow-champion/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadow-champion-debug-apk
+          path: extracted/shadow-champion/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
