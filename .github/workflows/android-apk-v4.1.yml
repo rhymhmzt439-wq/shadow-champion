@@ -1,0 +1,103 @@
+name: Build Shadow Champion 4.1 Portrait APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - shadow-champion-2.0-anime
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadow-champion-android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout update branch
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Extract original game
+        run: |
+          unzip -q "shadow-champion-fixed(1).zip" -d extracted
+          test -f extracted/shadow-champion/package.json
+          test -f extracted/shadow-champion/capacitor.config.json
+          test -f extracted/shadow-champion/www/index.html
+      - name: Add 2.0 base and 4.1 gameplay and enemy sprite assets
+        run: |
+          cp upgrade/shadow-champion-2.0.js extracted/shadow-champion/www/shadow-champion-2.0.js
+          cp upgrade/shadow-champion-4.1.js extracted/shadow-champion/www/shadow-champion-4.1.js
+          mkdir -p extracted/shadow-champion/www/assets/enemies
+          if [ -d upgrade/assets/enemies ]; then cp upgrade/assets/enemies/*.png extracted/shadow-champion/www/assets/enemies/ 2>/dev/null || true; fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("extracted/shadow-champion/www/index.html")
+          html = p.read_text(encoding="utf-8")
+          for tag in ['<script src="./shadow-champion-2.0.js"></script>', '<script src="./shadow-champion-4.1.js"></script>']:
+              if tag not in html:
+                  html = html.replace("</body>", tag + "\n</body>", 1) if "</body>" in html else html + "\n" + tag
+          p.write_text(html, encoding="utf-8")
+          PY
+      - name: Validate game JavaScript
+        run: node --check upgrade/shadow-champion-4.1.js
+      - name: Install dependencies
+        working-directory: extracted/shadow-champion
+        run: |
+          npm install
+          CAP_VERSION=$(node -p "require('./node_modules/@capacitor/core/package.json').version")
+          npm install --save-exact "@capacitor/android@$CAP_VERSION" "@capacitor/cli@$CAP_VERSION"
+      - name: Prepare Android
+        working-directory: extracted/shadow-champion
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Lock Android app to portrait orientation
+        working-directory: extracted/shadow-champion
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          manifest = p.read_text(encoding="utf-8")
+          if "android:screenOrientation=" not in manifest:
+              manifest, n = re.subn(r"<activity\b", '<activity android:screenOrientation="portrait"', manifest, count=1)
+              if n != 1:
+                  raise SystemExit("Could not locate Android activity to set portrait orientation")
+              p.write_text(manifest, encoding="utf-8")
+          if 'android:screenOrientation="portrait"' not in manifest:
+              raise SystemExit("Portrait orientation was not applied")
+          PY
+      - name: Build debug APK (retry transient Maven rate limits)
+        working-directory: extracted/shadow-champion/android
+        run: |
+          chmod +x gradlew
+          for attempt in 1 2 3 4; do
+            if ./gradlew assembleDebug --no-daemon --max-workers=1; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "Gradle build failed after 4 attempts"
+              exit 1
+            fi
+            echo "Build attempt $attempt failed; waiting 60 seconds before retry"
+            sleep 60
+          done
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadow-champion-4.1-portrait-debug-apk
+          path: extracted/shadow-champion/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
